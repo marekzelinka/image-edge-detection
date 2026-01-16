@@ -1,0 +1,30 @@
+[project]
+name = "image-edge-detection"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = [
+    "pillow>=12.1.0",
+    "requests>=2.32.5",
+]
+
+[dependency-groups]
+dev = [
+    "ruff>=0.14.13",
+    "ty>=0.0.12",
+]
+
+[tool.ruff.lint]
+select = [
+    "E", "F",     # Default Error & Pyflakes
+    "W",          # pycodestyle warnings
+    "C4",         # flake8-comprehensions
+    "UP",         # pyupgrade
+    "ARG001",     # unused arguments in functions
+    "ANN",        # flake8-annotations (Strict type hinting)
+    "UP",         # pyupgrade (Newest type syntax: e.g., int | None)
+    "TC",         # flake8-type-checking (Move imports to TYPE_CHECKING blocks)
+    "B",          # flake8-bugbear (Common logic errors)
+    "I",          # isort (Import sorting)
+]
