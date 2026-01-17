@@ -1,3 +1,4 @@
+import asyncio
 import time
 from pathlib import Path
 
@@ -24,12 +25,12 @@ ORIGINAL_DIR = Path("original_images")
 PROCESSEDL_DIR = Path("processed_images")
 
 
-def download_image(session: requests.Session, url: str, img_num: int) -> Path:
+def download_image(url: str, img_num: int) -> Path:
     print(f"Downloading {url}...")
     timestamp = int(time.time())
     # Avoiding caching issues by including a timestamp search param in URL
     url = f"{url}?ts={timestamp}"
-    response = session.get(url, timeout=10, allow_redirects=True)
+    response = requests.get(url, timeout=10, allow_redirects=True)
     response.raise_for_status()
     filename = f"image_{img_num}.jpg"
     download_path = ORIGINAL_DIR / filename
@@ -40,12 +41,13 @@ def download_image(session: requests.Session, url: str, img_num: int) -> Path:
     return download_path
 
 
-def download_images(urls: list[str]) -> list[Path]:
-    with requests.Session() as session:
-        img_paths = [
-            download_image(session, url, img_num)
+async def download_images(urls: list[str]) -> list[Path]:
+    async with asyncio.TaskGroup() as tg:
+        tasks = [
+            tg.create_task(asyncio.to_thread(download_image, url, img_num))
             for img_num, url in enumerate(urls, start=1)
         ]
+    img_paths = [task.result() for task in tasks]
     return img_paths
 
 
@@ -86,17 +88,22 @@ def process_image(original_path: Path) -> Path:
     return save_path
 
 
-def process_images(original_paths: list[Path]) -> list[Path]:
-    img_paths = [process_image(original_path) for original_path in original_paths]
+async def process_images(original_paths: list[Path]) -> list[Path]:
+    async with asyncio.TaskGroup() as tg:
+        tasks = [
+            tg.create_task(asyncio.to_thread(process_image, original_path))
+            for original_path in original_paths
+        ]
+    img_paths = [task.result() for task in tasks]
     return img_paths
 
 
-def main() -> None:
+async def main() -> None:
     ORIGINAL_DIR.mkdir(parents=True, exist_ok=True)
     PROCESSEDL_DIR.mkdir(parents=True, exist_ok=True)
     start_time = time.perf_counter()
-    img_paths = download_images(IMAGE_URLS)
-    processed_paths = process_images(img_paths)
+    img_paths = await download_images(IMAGE_URLS)
+    processed_paths = await process_images(img_paths)
     finished_time = time.perf_counter()
     total_time = finished_time - start_time
     print(
@@ -105,4 +112,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    asyncio.run(main())
