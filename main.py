@@ -1,8 +1,10 @@
 import asyncio
 import time
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
-import requests
+import aiofiles
+import httpx
 from PIL import Image
 
 IMAGE_URLS = [
@@ -25,34 +27,35 @@ ORIGINAL_DIR = Path("original_images")
 PROCESSEDL_DIR = Path("processed_images")
 
 
-def download_image(url: str, img_num: int) -> Path:
+async def download_image(client: httpx.AsyncClient, url: str, img_num: int) -> Path:
     print(f"Downloading {url}...")
     timestamp = int(time.time())
     # Avoiding caching issues by including a timestamp search param in URL
     url = f"{url}?ts={timestamp}"
-    response = requests.get(url, timeout=10, allow_redirects=True)
+    response = await client.get(url, timeout=10, follow_redirects=True)
     response.raise_for_status()
     filename = f"image_{img_num}.jpg"
     download_path = ORIGINAL_DIR / filename
-    with download_path.open("wb") as f:
-        for chunk in response.iter_content(chunk_size=8192):
-            f.write(chunk)
+    async with aiofiles.open(download_path, "wb") as f:
+        async for chunk in response.aiter_bytes(chunk_size=8192):
+            await f.write(chunk)
     print(f"Downloaded and saved to: {download_path}")
     return download_path
 
 
 async def download_images(urls: list[str]) -> list[Path]:
-    async with asyncio.TaskGroup() as tg:
-        tasks = [
-            tg.create_task(asyncio.to_thread(download_image, url, img_num))
-            for img_num, url in enumerate(urls, start=1)
-        ]
-    img_paths = [task.result() for task in tasks]
+    async with httpx.AsyncClient() as client:
+        async with asyncio.TaskGroup() as tg:
+            tasks = [
+                tg.create_task(download_image(client, url, img_num))
+                for img_num, url in enumerate(urls, start=1)
+            ]
+        img_paths = [task.result() for task in tasks]
     return img_paths
 
 
 def process_image(original_path: Path) -> Path:
-    save_path = PROCESSEDL_DIR / original_path.name
+    processed_path = PROCESSEDL_DIR / original_path.name
     with Image.open(original_path) as img:
         data = list(img.get_flattened_data())
         width, height = img.size
@@ -83,19 +86,20 @@ def process_image(original_path: Path) -> Path:
                 new_data.append((0, 0, 0))
         edge_image = Image.new("RGB", (width, height))
         edge_image.putdata(new_data)
-        edge_image.save(save_path)
-    print(f"Processed {original_path} and saved to {save_path}")
-    return save_path
+        edge_image.save(processed_path)
+    print(f"Processed {original_path} and saved to {processed_path}")
+    return processed_path
 
 
 async def process_images(original_paths: list[Path]) -> list[Path]:
-    async with asyncio.TaskGroup() as tg:
+    loop = asyncio.get_running_loop()
+    with ProcessPoolExecutor() as executor:
         tasks = [
-            tg.create_task(asyncio.to_thread(process_image, original_path))
+            loop.run_in_executor(executor, process_image, original_path)
             for original_path in original_paths
         ]
-    img_paths = [task.result() for task in tasks]
-    return img_paths
+        processed_paths = await asyncio.gather(*tasks)
+    return processed_paths
 
 
 async def main() -> None:
