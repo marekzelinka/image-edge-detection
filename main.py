@@ -1,4 +1,5 @@
 import asyncio
+import os
 import time
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -6,6 +7,10 @@ from pathlib import Path
 import aiofiles
 import httpx
 from PIL import Image
+
+DOWNLOAD_LIMIT = 4
+CPU_WORKERS = os.cpu_count()
+
 
 IMAGE_URLS = [
     "https://images.unsplash.com/photo-1516117172878-fd2c41f4a759?w=1920&h=1080&fit=crop",
@@ -27,27 +32,34 @@ ORIGINAL_DIR = Path("original_images")
 PROCESSEDL_DIR = Path("processed_images")
 
 
-async def download_image(client: httpx.AsyncClient, url: str, img_num: int) -> Path:
-    print(f"Downloading {url}...")
-    timestamp = int(time.time())
-    # Avoiding caching issues by including a timestamp search param in URL
-    url = f"{url}?ts={timestamp}"
-    response = await client.get(url, timeout=10, follow_redirects=True)
-    response.raise_for_status()
-    filename = f"image_{img_num}.jpg"
-    download_path = ORIGINAL_DIR / filename
-    async with aiofiles.open(download_path, "wb") as f:
-        async for chunk in response.aiter_bytes(chunk_size=8192):
-            await f.write(chunk)
-    print(f"Downloaded and saved to: {download_path}")
-    return download_path
+async def download_image(
+    client: httpx.AsyncClient,
+    url: str,
+    img_num: int,
+    download_semaphore: asyncio.Semaphore,
+) -> Path:
+    async with download_semaphore:
+        print(f"Downloading {url}...")
+        timestamp = int(time.time())
+        # Avoiding caching issues by including a timestamp search param in URL
+        url = f"{url}?ts={timestamp}"
+        response = await client.get(url, timeout=10, follow_redirects=True)
+        response.raise_for_status()
+        filename = f"image_{img_num}.jpg"
+        download_path = ORIGINAL_DIR / filename
+        async with aiofiles.open(download_path, "wb") as f:
+            async for chunk in response.aiter_bytes(chunk_size=8192):
+                await f.write(chunk)
+        print(f"Downloaded and saved to: {download_path}")
+        return download_path
 
 
 async def download_images(urls: list[str]) -> list[Path]:
+    download_semaphore = asyncio.Semaphore(DOWNLOAD_LIMIT)
     async with httpx.AsyncClient() as client:
         async with asyncio.TaskGroup() as tg:
             tasks = [
-                tg.create_task(download_image(client, url, img_num))
+                tg.create_task(download_image(client, url, img_num, download_semaphore))
                 for img_num, url in enumerate(urls, start=1)
             ]
         img_paths = [task.result() for task in tasks]
@@ -93,7 +105,7 @@ def process_image(original_path: Path) -> Path:
 
 async def process_images(original_paths: list[Path]) -> list[Path]:
     loop = asyncio.get_running_loop()
-    with ProcessPoolExecutor() as executor:
+    with ProcessPoolExecutor(max_workers=CPU_WORKERS) as executor:
         tasks = [
             loop.run_in_executor(executor, process_image, original_path)
             for original_path in original_paths
